@@ -6,6 +6,8 @@ set -Eeuo pipefail
 SAKO_ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=lib/common.sh
 . "$SAKO_ROOT/lib/common.sh"
+# shellcheck source=lib/contract.sh
+. "$SAKO_ROOT/lib/contract.sh"
 # shellcheck source=lib/detect.sh
 . "$SAKO_ROOT/lib/detect.sh"
 # shellcheck source=lib/deps.sh
@@ -38,18 +40,29 @@ Options:
       --font            Install the Nerd Font even without a graphical session
       --no-font         Never install a font
       --no-deps         Do not install packages; fail if fish/starship are missing
+      --deps=MODE       install (default): install missing programs;
+                        check: never install or download anything; report what
+                        is missing and stop if fish or starship is
       --force           Overwrite managed files you edited since the last install
                         (they are backed up first)
       --version         Print the version and exit
+      --json            Machine-readable mode (contract v1, docs/integration.md):
+                        one JSON document on stdout, text on stderr, nothing
+                        interactive; needs --terminal NAME or --core-only,
+                        implies --deps=check; applying needs --yes and
+                        --expect-plan FINGERPRINT from a --dry-run --json
+      --expect-plan FP  Apply only if the plan still has this fingerprint
+                        (exit 5 otherwise)
 
 Personalise (slogan, colours, font): ~/.config/sako-terminal-theme/local.conf
 Undo: ./uninstall.sh   or   scripts/restore.sh --list
 EOF
 }
 
-DRY_RUN=0 CORE_ONLY=0 SKIP_DEPS=0 WANT_FONT=auto
+DRY_RUN=0 CORE_ONLY=0 SKIP_DEPS=0 WANT_FONT=auto JSON=0 DEPS_MODE='' EXPECT_PLAN=
 SAKO_ASSUME_YES=0
 TERMINALS=() TERM_NOTES=()
+for a in "$@"; do [[ $a == --json ]] && JSON=1 && json_enable && break; done
 while (($#)); do
 	case $1 in
 	-h | --help) usage && exit 0 ;;
@@ -67,11 +80,44 @@ while (($#)); do
 	--no-font) WANT_FONT=no ;;
 	--no-deps) SKIP_DEPS=1 ;;
 	--force) SAKO_FORCE=1 ;;
-	*) die "Unknown option: $1 (see --help)" ;;
+	--json) JSON=1 ;;
+	--deps=*) DEPS_MODE=${1#*=} ;;
+	--deps)
+		[[ $# -ge 2 ]] || usage_error "--deps needs check or install"
+		DEPS_MODE=$2
+		shift
+		;;
+	--expect-plan=*) EXPECT_PLAN=${1#*=} ;;
+	--expect-plan)
+		[[ $# -ge 2 ]] || usage_error "--expect-plan needs a fingerprint"
+		EXPECT_PLAN=$2
+		shift
+		;;
+	*) ((JSON)) && usage_error "Unknown option: $1"; die "Unknown option: $1 (see --help)" ;;
 	esac
 	shift
 done
 export SAKO_ASSUME_YES
+
+if ((JSON)); then
+	((CORE_ONLY && ${#TERMINALS[@]})) && usage_error "--core-only and --terminal exclude each other"
+	((CORE_ONLY || ${#TERMINALS[@]})) || usage_error "--json needs an explicit selection: --terminal NAME... or --core-only"
+	[[ -z $DEPS_MODE || $DEPS_MODE == check ]] || usage_error "--json never installs programs: use --deps=check (the default with --json)"
+	DEPS_MODE=check
+	if ((!DRY_RUN)) && [[ $SAKO_ASSUME_YES != 1 || -z $EXPECT_PLAN ]]; then
+		usage_error "--json applies only with --yes and --expect-plan FINGERPRINT (from --dry-run --json)"
+	fi
+fi
+case ${DEPS_MODE:-install} in
+install) DEPS_MODE=install ;;
+check) SKIP_DEPS=1 ;;
+*) usage_error "--deps must be check or install (got '$DEPS_MODE')" ;;
+esac
+[[ -z $EXPECT_PLAN || $EXPECT_PLAN =~ ^[0-9a-f]{64}$ ]] || usage_error "--expect-plan needs a 64-character fingerprint"
+# Changing operations hold the lock from planning to the end (not --dry-run).
+((DRY_RUN)) || with_lock
+VERIFY=()
+vrec() { VERIFY+=("{\"id\":$(json_str "$1"),\"ok\":$2,\"detail\":$(json_str "$3")}"); }
 
 BUILD=''
 cleanup() {
@@ -157,8 +203,21 @@ fi
 
 step "Dependencies"
 deps_plan
+DEP_MISSING=()
+if [[ $DEPS_MODE == check ]]; then
+	# Never install or download anything: report what is missing instead.
+	DEP_PROBLEMS=()
+	have fish || { DEP_MISSING+=(fish); DEP_PROBLEMS+=("fish is not installed (--deps=check installs nothing)"); }
+	have starship || { DEP_MISSING+=(starship); DEP_PROBLEMS+=("starship is not installed (--deps=check installs nothing)"); }
+	if [[ $DEP_FONT == pkg || $DEP_FONT == download ]]; then
+		DEP_MISSING+=(nerd-font)
+		warn "No Nerd Font found; icons will show as boxes until one is installed (--deps=check installs nothing)"
+	fi
+	DEP_PKGS=() DEP_STARSHIP=present
+	[[ $DEP_FONT == present ]] || DEP_FONT=skip
+fi
 deps_print_plan
-if ((${#DEP_PROBLEMS[@]})); then
+if ((${#DEP_PROBLEMS[@]})) && ((!JSON)); then
 	die "Cannot continue until the problems above are solved."
 fi
 
@@ -180,10 +239,43 @@ PENDING=$(ops_pending)
 NEED_DEPS=0
 [[ ${#DEP_PKGS[@]} -gt 0 || $DEP_STARSHIP == download || $DEP_STARSHIP == pkg-or-download || $DEP_FONT == download ]] && NEED_DEPS=1
 
+SELECTION=${SELECTED[*]:-}
+((CORE_ONLY)) && SELECTION=core-only
+DEPS_DESC="mode=$DEPS_MODE;missing=${DEP_MISSING[*]:-};pkgs=${DEP_PKGS[*]:-};starship=$DEP_STARSHIP;font=$DEP_FONT"
+FINGERPRINT=$(plan_fingerprint "$SAKO_VERSION" "$SELECTION" "$DEPS_DESC")
+
+plan_json() { # STATUS -> the plan document
+	local busy=false
+	lock_busy && busy=true
+	printf '{"contract":%s,"status":%s,"version":%s,"terminals":%s,"deps":{"decision":%s,"missing":%s,"would_install":%s},"steps":%s,"pending":%s,"problems":%s,"busy":%s,"fingerprint":%s}' \
+		"$SAKO_CONTRACT" "$(json_str "$1")" "$(json_str "$SAKO_VERSION")" "$(json_list "${SELECTED[@]}")" \
+		"$(json_str "$DEPS_MODE")" "$(json_list "${DEP_MISSING[@]}")" "$(json_list "${DEP_PKGS[@]}")" \
+		"$(plan_steps_json)" "$PENDING" "$(json_list "${DEP_PROBLEMS[@]}")" "$busy" "$(json_str "$FINGERPRINT")"
+}
+
+if ((JSON)) && ((${#DEP_PROBLEMS[@]})); then
+	json_emit "$(plan_json blocked)"
+	exit "$EX_BLOCKED"
+fi
+
 if ((DRY_RUN)); then
+	if ((JSON)); then
+		json_emit "$(plan_json planned)"
+		exit 0
+	fi
 	step "Dry run finished"
 	info "$PENDING file change(s) and $([[ $NEED_DEPS == 1 ]] && echo 'dependency installation' || echo 'no dependency changes') would be made."
+	info "Plan fingerprint: $FINGERPRINT (apply exactly this plan with --yes --expect-plan $FINGERPRINT)"
 	exit 0
+fi
+
+if [[ -n $EXPECT_PLAN && $EXPECT_PLAN != "$FINGERPRINT" ]]; then
+	if ((JSON)); then
+		json_emit "$(plan_json plan-changed)"
+		exit "$EX_PLAN_CHANGED"
+	fi
+	err "The plan changed since it was shown (fingerprint $FINGERPRINT, expected $EXPECT_PLAN). Nothing was changed."
+	exit "$EX_PLAN_CHANGED"
 fi
 
 if ((PENDING == 0 && NEED_DEPS == 0)); then
@@ -228,31 +320,38 @@ fi
 
 step "Verifying the installed theme"
 VERIFY_FAIL=0
-if validate_starship "$STARSHIP_TARGET"; then ok "Starship loads ${STARSHIP_TARGET/#$HOME/\~} without warnings"; else
+if validate_starship "$STARSHIP_TARGET"; then ok "Starship loads ${STARSHIP_TARGET/#$HOME/\~} without warnings"; vrec starship true "Starship loads the config without warnings"; else
 	err "Starship reports problems with ${STARSHIP_TARGET/#$HOME/\~}"
+	vrec starship false "Starship reports problems with the config"
 	VERIFY_FAIL=1
 fi
 PROMPT_TEXT=$(render_prompt "$STARSHIP_TARGET")
-if check_branding "$PROMPT_TEXT"; then ok "Line 1: $(sed -n 1p <<<"$PROMPT_TEXT")"; else
+if check_branding "$PROMPT_TEXT"; then ok "Line 1: $(sed -n 1p <<<"$PROMPT_TEXT")"; vrec branding true "$(sed -n 1p <<<"$PROMPT_TEXT")"; else
 	err "Prompt line 1 does not show the expected branding. Got: $(sed -n 1p <<<"$PROMPT_TEXT")"
+	vrec branding false "$(sed -n 1p <<<"$PROMPT_TEXT")"
 	VERIFY_FAIL=1
 fi
 LINES_N=$(grep -c '' <<<"$PROMPT_TEXT" || true)
-if ((LINES_N == 3)); then ok "Prompt has 3 lines"; else
+if ((LINES_N == 3)); then ok "Prompt has 3 lines"; vrec prompt-lines true "3 lines"; else
 	err "Prompt has $LINES_N lines, expected 3"
+	vrec prompt-lines false "$LINES_N lines, expected 3"
 	VERIFY_FAIL=1
 fi
 GOT=$(fish_autosuggestion_now || true)
 if [[ $GOT == "${RENDER[SAKO_FISH_AUTOSUGGESTION_HEX]}" ]]; then
 	ok "New fish process: fish_color_autosuggestion = $GOT"
+	vrec fish-autosuggestion true "$GOT"
 elif grep -nE '^[^#]*set .*fish_color_autosuggestion' "$SAKO_XDG_CONFIG/fish/config.fish" 2>/dev/null; then
 	warn "config.fish sets fish_color_autosuggestion itself (line above) and runs after conf.d, so it wins ($GOT). Remove that line to use the SAKO colour."
+	vrec fish-autosuggestion true "set by config.fish ($GOT)"
 else
 	err "New fish process reports fish_color_autosuggestion = '${GOT}', expected ${RENDER[SAKO_FISH_AUTOSUGGESTION_HEX]}"
+	vrec fish-autosuggestion false "'${GOT}', expected ${RENDER[SAKO_FISH_AUTOSUGGESTION_HEX]}"
 	VERIFY_FAIL=1
 fi
-if fish_prompt_uses_starship; then ok "fish_prompt is provided by Starship"; else
+if fish_prompt_uses_starship; then ok "fish_prompt is provided by Starship"; vrec fish-prompt true "Starship"; else
 	err "fish_prompt in a new fish process is not Starship's"
+	vrec fish-prompt false "not Starship"
 	VERIFY_FAIL=1
 fi
 SITES=$(starship_init_sites)
@@ -260,11 +359,19 @@ if ((SITES <= 1)); then ok "Starship is initialised exactly once ($([[ $SITES ==
 	warn "Found $SITES 'starship init fish' lines in config.fish/conf.d — remove the duplicates."
 fi
 
+verify_json() { printf '[%s]' "$(json_join "${VERIFY[@]}")"; }
 if ((VERIFY_FAIL)); then
 	if [[ -n ${SAKO_CURRENT_BACKUP:-} ]]; then
 		err "Verification failed — restoring the previous configuration from backup $SAKO_CURRENT_BACKUP"
-		backup_restore "$SAKO_CURRENT_BACKUP" || true
+		RESTORE_OK=1
+		backup_restore "$SAKO_CURRENT_BACKUP" || RESTORE_OK=0
 		SAKO_ROLLED_BACK=1
+		if ((JSON)); then
+			st=failed-restored code=$EX_RESTORED
+			((RESTORE_OK)) || st=failed-restore-incomplete code=$EX_ERROR
+			json_emit "{\"contract\":$SAKO_CONTRACT,\"status\":\"$st\",\"backup_id\":$(json_str "$SAKO_CURRENT_BACKUP"),\"verify\":$(verify_json),\"error\":\"verification failed\"}"
+			exit "$code"
+		fi
 	fi
 	die "Installation verification failed. Your prompt was left as it was before."
 fi
@@ -276,6 +383,13 @@ manifest_init
 	printf 'source=%s\n' "$SAKO_ROOT"
 	printf 'date=%s\n' "$(date -Iseconds)"
 } >"$SAKO_STATE_DIR/installed"
+
+if ((JSON)); then
+	st=installed code=0
+	((PENDING == 0 && NEED_DEPS == 0)) && st=nothing-to-do code=$EX_NOTHING
+	json_emit "{\"contract\":$SAKO_CONTRACT,\"status\":\"$st\",\"version\":$(json_str "$SAKO_VERSION"),\"terminals\":$(json_list "${SELECTED[@]}"),\"backup_id\":$(json_str "${BACKUP_ID:-}"),\"verify\":$(verify_json),\"fingerprint\":$(json_str "$FINGERPRINT")}"
+	exit "$code"
+fi
 
 step "Done"
 ok "SAKO Terminal Theme $SAKO_VERSION is active."

@@ -7,6 +7,8 @@ set -Eeuo pipefail
 SAKO_ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=lib/common.sh
 . "$SAKO_ROOT/lib/common.sh"
+# shellcheck source=lib/contract.sh
+. "$SAKO_ROOT/lib/contract.sh"
 
 usage() {
 	cat <<EOF
@@ -25,37 +27,53 @@ Options:
   -n, --check      Only report whether an update is available
   -y, --yes        Pass --yes to install.sh
       --reapply    Re-run install.sh even if there is no new version
+      --json       Machine-readable report (contract v1); only with --check:
+                   {contract, status, mode, installed, version, behind, ahead}
 Anything after -- is passed to install.sh (e.g. -- --terminal kitty).
 EOF
 }
 
-CHECK_ONLY=0 REAPPLY=0 INSTALL_ARGS=()
+CHECK_ONLY=0 REAPPLY=0 INSTALL_ARGS=() JSON=0
+for a in "$@"; do [[ $a == --json ]] && JSON=1 && json_enable && break; done
 while (($#)); do
 	case $1 in
 	-h | --help) usage && exit 0 ;;
 	-n | --check) CHECK_ONLY=1 ;;
 	-y | --yes) INSTALL_ARGS+=(--yes) ;;
 	--reapply) REAPPLY=1 ;;
+	--json) ;;
 	--)
 		shift
 		INSTALL_ARGS+=("$@")
 		break
 		;;
-	*) die "Unknown option: $1 (see --help)" ;;
+	*) ((JSON)) && usage_error "Unknown option: $1"; die "Unknown option: $1 (see --help)" ;;
 	esac
 	shift
 done
+((JSON && !CHECK_ONLY)) && usage_error "--json is only available with --check; install a release with install.sh --json"
 
 say "${_c_b}SAKO Terminal Theme — update${_c_r}"
 installed=$(sed -n 's/^version=//p' "$SAKO_STATE_DIR/installed" 2>/dev/null || true)
 info "Project checkout: $SAKO_ROOT (version $SAKO_VERSION)"
 info "Installed theme:  ${installed:-not installed}"
 
+update_json() { # STATUS MODE BEHIND AHEAD
+	json_emit "{\"contract\":$SAKO_CONTRACT,\"status\":\"$1\",\"mode\":\"$2\",\"version\":$(json_str "$SAKO_VERSION"),\"installed\":$(json_str "${installed:-}"),\"behind\":$3,\"ahead\":$4}"
+	exit 0
+}
 if ! have git || ! git -C "$SAKO_ROOT" rev-parse --git-dir >/dev/null 2>&1; then
-	warn "This copy is not a git checkout, so it cannot update itself."
-	info "Download the latest release (see docs/installation.md), unpack it and run ./install.sh from there."
+	if [[ $SAKO_ROOT == /usr/* ]]; then
+		info "This copy was installed by your package manager; it is updated by the package manager."
+		((JSON)) && update_json package-managed package 0 0
+	else
+		warn "This copy is not a git checkout, so it cannot update itself."
+		info "Download the latest release (see docs/installation.md), unpack it and run ./install.sh from there."
+		((JSON)) && update_json not-a-checkout archive 0 0
+	fi
 	exit 1
 fi
+((CHECK_ONLY)) || with_lock
 
 g() { git -C "$SAKO_ROOT" "$@"; }
 
@@ -76,6 +94,7 @@ elif ((ahead > 0)); then
 fi
 if ((behind == 0)); then
 	ok "Already up to date ($(g rev-parse --short HEAD))."
+	((JSON)) && update_json up-to-date git 0 "$ahead"
 	((CHECK_ONLY)) && exit 0
 	if ((REAPPLY == 0)); then
 		[[ $installed == "$SAKO_VERSION" ]] && exit 0
@@ -84,6 +103,7 @@ if ((behind == 0)); then
 else
 	info "$behind new commit(s):"
 	g log --oneline "HEAD..@{u}" | sed 's/^/      /'
+	((JSON)) && update_json update-available git "$behind" "$ahead"
 	((CHECK_ONLY)) && exit 0
 	prev=$(g rev-parse HEAD)
 	g merge --ff-only --quiet "@{u}" || die "Fast-forward failed; nothing was changed."

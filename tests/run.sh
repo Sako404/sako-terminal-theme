@@ -533,7 +533,7 @@ t_missing_deps_install_with_stubs() {
 	RC=$?
 	assert_rc 0
 	assert_grep "$H/pm.log" "pacman -S --needed --noconfirm -- fish starship"
-	assert_has "SAKO Terminal Theme 1.0.0 is active"
+	assert_has "SAKO Terminal Theme $(tr -d '[:space:]' <"$ROOT/VERSION") is active"
 	# second run: nothing is installed again
 	: >"$H/pm.log"
 	OUT=$(cd / && PATH=$bin SAKO_OS_RELEASE=$(os_release cachyos arch) SAKO_DETECTED_TERMINAL=unknown \
@@ -664,6 +664,205 @@ t_update_flow() {
 	printf 'SAKO_SLOGAN=Mine\n' >>"$C/sako-terminal-theme/local.conf"
 	OUT=$(cd / && SAKO_DETECTED_TERMINAL=unknown "$clone/update.sh" --yes --reapply 2>&1 </dev/null)
 	assert_grep "$C/starship.toml" "Mine"
+}
+
+# ---------------------------------------------------------------------------
+# Contract v1 (--json). stdout must hold exactly one JSON document.
+jrun() { # run a command, JSON stdout in JOUT, stderr in JERR, rc in RC
+	JOUT=$(cd / && "$@" 2>"$WORK/jerr" </dev/null)
+	RC=$?
+	JERR=$(cat "$WORK/jerr")
+}
+jget() { # PYTHON-EXPRESSION on the parsed document d -> printed value
+	python3 -c 'import json,sys; d=json.loads(sys.argv[1]); v=eval(sys.argv[2]); print(json.dumps(v) if isinstance(v,(list,dict,bool)) or v is None else v)' "$JOUT" "$1" 2>/dev/null || echo "<invalid json>"
+}
+need_py() { python3 -c 'import json' 2>/dev/null || { skip "python3 not available"; return 1; }; }
+
+t_contract_file() {
+	need_py || return
+	python3 - "$ROOT/contract.json" <<'PY' || _fail "contract.json invalid"
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["contract"] == 1
+for c in ("status", "plan", "install", "verify", "backups", "restore", "uninstall"):
+    assert c in d["commands"], c
+PY
+}
+
+t_json_string_escaping() {
+	need_py || return
+	local s
+	s=$(bash -c '. "$1/lib/common.sh"; . "$1/lib/contract.sh"; json_str "$2"' _ "$ROOT" $'q"b\\n\nt\tc\001 • ok')
+	JOUT="{\"s\":$s}"
+	[[ $(jget 'd["s"] == "q\"b\\n\nt\tc\x01 • ok"') == true ]] || _fail "json_str round trip: $s"
+}
+
+t_json_needs_explicit_selection() {
+	need_py || return
+	new_home json-sel
+	jrun "$ROOT/install.sh" --json --dry-run
+	assert_rc 64
+	[[ $(jget 'd["status"]') == usage ]] || _fail "status: $JOUT"
+	jrun "$ROOT/install.sh" --json --dry-run --core-only --terminal kitty
+	assert_rc 64
+	jrun "$ROOT/install.sh" --json --dry-run --core-only --deps=install
+	assert_rc 64
+	jrun "$ROOT/install.sh" --json --yes --core-only
+	assert_rc 64 # applying needs --expect-plan
+	jrun "$ROOT/install.sh" --json --bogus
+	assert_rc 64
+	assert_nofile "$C/starship.toml"
+}
+
+t_json_plan_apply_and_rerun() {
+	need_py || return
+	new_home json-apply
+	jrun "$ROOT/install.sh" --json --dry-run --core-only
+	assert_rc 0
+	[[ $(grep -c '' <<<"$JOUT") == 1 ]] || _fail "stdout is not a single line document"
+	[[ $JERR == *"SAKO Terminal Theme"* ]] || _fail "human text should go to stderr"
+	[[ $(jget 'd["status"]') == planned ]] || _fail "plan status"
+	[[ $(jget 'd["deps"]["decision"]') == check ]] || _fail "--json must imply --deps=check"
+	[[ $(jget 'len(d["fingerprint"])') == 64 ]] || _fail "fingerprint"
+	[[ $(jget 'sorted({s["kind"] for s in d["steps"]})') == '["file"]' ]] || _fail "steps: $(jget 'd["steps"]')"
+	assert_nofile "$C/starship.toml"
+	local fp
+	fp=$(jget 'd["fingerprint"]')
+	jrun "$ROOT/install.sh" --json --yes --expect-plan "$fp" --core-only
+	assert_rc 0
+	[[ $(jget 'd["status"]') == installed ]] || _fail "status: $JOUT"
+	[[ $(jget 'all(v["ok"] for v in d["verify"])') == true ]] || _fail "verify: $(jget 'd["verify"]')"
+	[[ -n $(jget 'd["backup_id"]') ]] || _fail "backup id"
+	assert_file "$C/starship.toml"
+	jrun "$ROOT/install.sh" --json --dry-run --core-only
+	[[ $(jget 'd["pending"]') == 0 ]] || _fail "second plan should be empty"
+	fp=$(jget 'd["fingerprint"]')
+	jrun "$ROOT/install.sh" --json --yes --expect-plan "$fp" --core-only
+	assert_rc 3
+	[[ $(jget 'd["status"]') == nothing-to-do ]] || _fail "status: $JOUT"
+}
+
+t_json_plan_changed_is_refused() {
+	need_py || return
+	new_home json-changed
+	jrun "$ROOT/install.sh" --json --dry-run --core-only
+	local fp
+	fp=$(jget 'd["fingerprint"]')
+	mkdir -p "$C/sako-terminal-theme"
+	printf 'SAKO_SLOGAN=Changed meanwhile\n' >"$C/sako-terminal-theme/local.conf"
+	jrun "$ROOT/install.sh" --json --yes --expect-plan "$fp" --core-only
+	assert_rc 5
+	[[ $(jget 'd["status"]') == plan-changed ]] || _fail "status: $JOUT"
+	assert_nofile "$C/starship.toml"
+	# text mode honours --expect-plan too
+	run "$ROOT/install.sh" --yes --core-only --expect-plan "$fp"
+	assert_rc 5
+	assert_nofile "$C/starship.toml"
+}
+
+t_json_deps_check_installs_nothing() {
+	need_py || return
+	new_home json-deps
+	local bin
+	bin=$(restricted_path fish starship sudo curl)
+	stub "$bin" sudo 'touch "$HOME/SUDO_CALLED"; exit 1'
+	stub "$bin" curl 'touch "$HOME/CURL_CALLED"; exit 1'
+	JOUT=$(cd / && PATH=$bin "$ROOT/install.sh" --json --dry-run --core-only 2>/dev/null </dev/null)
+	RC=$?
+	assert_rc 4
+	[[ $(jget 'd["status"]') == blocked ]] || _fail "status: $JOUT"
+	[[ $(jget '"fish" in d["deps"]["missing"] and "starship" in d["deps"]["missing"]') == true ]] || _fail "missing: $(jget 'd["deps"]')"
+	[[ $(jget 'd["deps"]["would_install"]') == '[]' ]] || _fail "would_install must be empty"
+	assert_nofile "$HOME/SUDO_CALLED"
+	assert_nofile "$HOME/CURL_CALLED"
+}
+
+t_lock_refuses_parallel_runs() {
+	need_py || return
+	command -v flock >/dev/null || {
+		skip "flock not available"
+		return
+	}
+	new_home lock
+	mkdir -p "$S"
+	flock "$S/lock" sleep 20 &
+	local holder=$!
+	sleep 0.5
+	jrun "$ROOT/install.sh" --json --dry-run --core-only
+	[[ $(jget 'd["busy"]') == true ]] || _fail "plan should report busy"
+	local fp
+	fp=$(jget 'd["fingerprint"]')
+	jrun "$ROOT/install.sh" --json --yes --expect-plan "$fp" --core-only
+	assert_rc 75
+	[[ $(jget 'd["status"]') == busy ]] || _fail "status: $JOUT"
+	run "$ROOT/install.sh" --yes --core-only
+	assert_rc 75
+	run "$ROOT/uninstall.sh" --yes
+	assert_rc 75
+	assert_nofile "$C/starship.toml"
+	kill "$holder" 2>/dev/null
+	wait "$holder" 2>/dev/null
+}
+
+t_json_backups_restore_uninstall() {
+	need_py || return
+	new_home json-cycle
+	mkdir -p "$C"
+	printf 'format = "mine"\n' >"$C/starship.toml"
+	jrun "$ROOT/install.sh" --json --dry-run --core-only
+	jrun "$ROOT/install.sh" --json --yes --expect-plan "$(jget 'd["fingerprint"]')" --core-only
+	[[ $(jget 'd["status"]') == installed ]] || _fail "install: $JOUT"
+	local id
+	id=$(jget 'd["backup_id"]')
+	jrun "$ROOT/scripts/restore.sh" --json --list
+	[[ $(jget 'any(b["id"] == "'"$id"'" for b in d["backups"])') == true ]] || _fail "list: $JOUT"
+	jrun "$ROOT/scripts/restore.sh" --json --dry-run "$id"
+	[[ $(jget '{f["path"].rsplit("/",1)[-1]: f["action"] for f in d["files"]}["starship.toml"]') == restore ]] || _fail "dry-run: $JOUT"
+	assert_nogrep "$C/starship.toml" 'format = "mine"'
+	jrun "$ROOT/scripts/restore.sh" --json "$id"
+	assert_rc 64 # needs --yes
+	jrun "$ROOT/uninstall.sh" --json --dry-run
+	[[ $(jget '"restore-original" in [f["action"] for f in d["files"]]') == true ]] || _fail "uninstall plan: $JOUT"
+	jrun "$ROOT/uninstall.sh" --json --yes
+	assert_rc 0
+	[[ $(jget 'd["status"]') == uninstalled ]] || _fail "uninstall: $JOUT"
+	assert_grep "$C/starship.toml" 'format = "mine"'
+	jrun "$ROOT/uninstall.sh" --json --yes
+	assert_rc 3
+	jrun "$ROOT/scripts/restore.sh" --json --yes "$id"
+	assert_rc 0
+	[[ $(jget 'd["status"]') == restored ]] || _fail "restore: $JOUT"
+	[[ -n $(jget 'd["pre_restore_backup"]') ]] || _fail "pre-restore backup id"
+	jrun "$ROOT/scripts/restore.sh" --json --dry-run '../etc'
+	assert_rc 64
+}
+
+t_json_status_doctor_backup() {
+	need_py || return
+	new_home json-status
+	jrun "$ROOT/scripts/status.sh" --json
+	assert_rc 0
+	[[ $(jget 'd["installed"]') == null ]] || _fail "status before install: $JOUT"
+	jrun "$ROOT/install.sh" --json --dry-run --core-only
+	jrun "$ROOT/install.sh" --json --yes --expect-plan "$(jget 'd["fingerprint"]')" --core-only
+	jrun "$ROOT/scripts/status.sh" --json
+	[[ $(jget 'd["installed"]["version"]') == "$(tr -d '[:space:]' <"$ROOT/VERSION")" ]] || _fail "status: $JOUT"
+	[[ $(jget 'd["installed"]["source"]') == "$ROOT" ]] || _fail "source: $JOUT"
+	jrun "$ROOT/scripts/doctor.sh" --json
+	assert_rc 0
+	[[ $(jget 'd["ok"]') == true ]] || _fail "doctor: $(jget '[c for c in d["checks"] if c["level"]=="fail"]')"
+	[[ $(jget 'all(c["level"] in ("ok","warn","fail") and c["id"] for c in d["checks"])') == true ]] || _fail "check shape"
+	jrun "$ROOT/scripts/backup.sh" --json manual
+	assert_rc 0
+	[[ $(jget 'd["status"]') == created ]] || _fail "backup: $JOUT"
+}
+
+t_text_mode_has_no_json() {
+	new_home text
+	inst --dry-run --core-only
+	assert_rc 0
+	assert_lacks '"contract"'
+	assert_has "Plan fingerprint:"
 }
 
 # ---------------------------------------------------------------------------

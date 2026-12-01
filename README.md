@@ -50,6 +50,7 @@ shell (bash, zsh, fish), but it does not theme Bash or Zsh prompts.
 ./install.sh --core-only     Fish + Starship only, no emulator changes
 ./install.sh --terminal konsole|kitty|alacritty|wezterm   (repeatable)
 ./install.sh --font | --no-font | --no-deps | --force | --help
+./install.sh --deps=check     never install or download programs; report what is missing
 ```
 
 Without `--terminal`, the emulator is detected from the process tree (not
@@ -89,6 +90,7 @@ run `./install.sh` again. See [docs/customisation.md](docs/customisation.md).
 * [Customisation](docs/customisation.md)
 * [Supported systems and terminals](docs/supported-systems.md)
 * [Troubleshooting](docs/troubleshooting.md)
+* [Integration contract v1 (`--json`) for other programs](docs/integration.md)
 
 ## Licence
 

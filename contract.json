@@ -1,0 +1,6 @@
+{
+  "contract": 1,
+  "name": "sako-terminal-theme",
+  "commands": ["status", "plan", "install", "verify", "backups", "restore", "uninstall", "backup", "update-check"],
+  "documentation": "docs/integration.md"
+}

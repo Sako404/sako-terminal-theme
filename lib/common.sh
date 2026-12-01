@@ -393,13 +393,17 @@ backup_list() {
 
 # backup_restore ID — restore every path to its state at backup time.
 # Takes a "pre-restore" backup first so the restore itself can be undone.
+# Also records the outcome for the JSON contract: RESTORED_PATHS,
+# RESTORE_ERRORS, PRE_RESTORE_ID.
 backup_restore() {
 	local id=$1 dir=$SAKO_BACKUP_DIR/$1 path state sha mode real failed=0
+	RESTORED_PATHS=() RESTORE_ERRORS=() PRE_RESTORE_ID=''
 	[[ -f $dir/backup.tsv ]] || die "Backup '$id' not found in $SAKO_BACKUP_DIR"
 	local -a paths=()
 	while IFS=$'\t' read -r path _ _ _; do paths+=("$path"); done <"$dir/backup.tsv"
 	backup_create "pre-restore (before restoring $id)" "${paths[@]}"
 	local pre=$BACKUP_ID
+	PRE_RESTORE_ID=$pre
 	while IFS=$'\t' read -r path state sha mode; do
 		if [[ $state == present ]]; then
 			atomic_write "$dir/files$path" "$path"
@@ -407,13 +411,16 @@ backup_restore() {
 			chmod "$mode" -- "$real"
 			if [[ $(sha256_of "$real") == "$sha" ]]; then
 				ok "restored $path"
+				RESTORED_PATHS+=("$path")
 			else
 				err "checksum mismatch after restoring $path"
+				RESTORE_ERRORS+=("checksum mismatch after restoring $path")
 				failed=1
 			fi
 		elif [[ -e $path || -L $path ]]; then
 			rm -f -- "$path"
 			ok "removed $path (did not exist at backup time)"
+			RESTORED_PATHS+=("$path")
 		fi
 	done <"$dir/backup.tsv"
 	manifest_reconcile

@@ -6,6 +6,8 @@ set -Eeuo pipefail
 SAKO_ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=lib/common.sh
 . "$SAKO_ROOT/lib/common.sh"
+# shellcheck source=lib/contract.sh
+. "$SAKO_ROOT/lib/contract.sh"
 
 usage() {
 	cat <<EOF
@@ -30,10 +32,14 @@ Options:
                         (they are backed up first)
       --remove-downloads  Also delete the Starship binary and Nerd Font that
                         the installer downloaded into your home directory
+      --json            Machine-readable (contract v1): with --dry-run a
+                        preview, with --yes the result; one JSON document on
+                        stdout
 EOF
 }
 
-DRY_RUN=0 FORCE=0 REMOVE_DL=0 SAKO_ASSUME_YES=0
+DRY_RUN=0 FORCE=0 REMOVE_DL=0 SAKO_ASSUME_YES=0 JSON=0
+for a in "$@"; do [[ $a == --json ]] && JSON=1 && json_enable && break; done
 while (($#)); do
 	case $1 in
 	-h | --help) usage && exit 0 ;;
@@ -41,15 +47,24 @@ while (($#)); do
 	-y | --yes) SAKO_ASSUME_YES=1 ;;
 	--force) FORCE=1 ;;
 	--remove-downloads) REMOVE_DL=1 ;;
-	*) die "Unknown option: $1 (see --help)" ;;
+	--json) ;;
+	*) ((JSON)) && usage_error "Unknown option: $1"; die "Unknown option: $1 (see --help)" ;;
 	esac
 	shift
 done
 export SAKO_ASSUME_YES
+if ((JSON)) && ((!DRY_RUN)) && [[ $SAKO_ASSUME_YES != 1 ]]; then
+	usage_error "--json uninstalls only with --yes (or use --dry-run)"
+fi
+((DRY_RUN)) || with_lock
 
 say "${_c_b}SAKO Terminal Theme — uninstall${_c_r}"
 if [[ ! -s $SAKO_MANIFEST ]]; then
 	ok "Nothing to uninstall: no SAKO-managed files are recorded in ${SAKO_MANIFEST/#$HOME/\~}"
+	if ((JSON)); then
+		json_emit "{\"contract\":$SAKO_CONTRACT,\"status\":\"nothing-to-do\",\"files\":[],\"kept\":[],\"errors\":[]}"
+		exit "$EX_NOTHING"
+	fi
 	exit 0
 fi
 
@@ -121,6 +136,26 @@ done
 for k in "${KEPT[@]}"; do warn "keep $k"; done
 info "Not touched: fish, starship and font packages, your config.fish, other settings."
 
+files_json() {
+	local i action items=()
+	for i in "${!ACT[@]}"; do
+		case ${ACT[$i]} in
+		restore) action=restore-original ;;
+		remove) action=remove ;;
+		ini) action=reset-setting ;;
+		unblock) action=remove-block ;;
+		rmdl) action=delete-download ;;
+		*) continue ;;
+		esac
+		items+=("{\"path\":$(json_str "${P[$i]}"),\"action\":\"$action\"}")
+	done
+	printf '[%s]' "$(json_join "${items[@]}")"
+}
+if ((JSON)) && ((DRY_RUN)); then
+	json_emit "{\"contract\":$SAKO_CONTRACT,\"status\":\"planned\",\"files\":$(files_json),\"kept\":$(json_list "${KEPT[@]}"),\"errors\":[]}"
+	exit 0
+fi
+
 if ((DRY_RUN)); then
 	step "Dry run finished — nothing was changed"
 	exit 0
@@ -180,6 +215,11 @@ for i in "${!ACT[@]}"; do
 	esac
 done
 rm -f -- "$SAKO_STATE_DIR/installed"
+
+if ((JSON)); then
+	json_emit "{\"contract\":$SAKO_CONTRACT,\"status\":\"uninstalled\",\"backup_id\":$(json_str "${BACKUP_ID:-}"),\"files\":$(files_json),\"kept\":$(json_list "${KEPT[@]}"),\"errors\":[]}"
+	exit 0
+fi
 
 step "Done"
 ok "SAKO Terminal Theme removed. Open a new terminal (or run: exec fish) to see the result."

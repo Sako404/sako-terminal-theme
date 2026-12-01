@@ -5,15 +5,54 @@ set -Euo pipefail
 SAKO_ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 # shellcheck source=../lib/common.sh
 . "$SAKO_ROOT/lib/common.sh"
+# shellcheck source=../lib/contract.sh
+. "$SAKO_ROOT/lib/contract.sh"
 # shellcheck source=../lib/detect.sh
 . "$SAKO_ROOT/lib/detect.sh"
 # shellcheck source=../lib/verify.sh
 . "$SAKO_ROOT/lib/verify.sh"
 
 [[ ${1-} == -h || ${1-} == --help ]] && {
-	echo "Usage: scripts/doctor.sh — checks the installed SAKO theme; changes nothing."
+	echo "Usage: scripts/doctor.sh [--json] — checks the installed SAKO theme; changes nothing."
+	echo "  --json  machine-readable result (contract v1): {contract, ok, installed, busy, checks[{id, level, detail}]}"
 	exit 0
 }
+JSON=0
+case ${1-} in
+--json) JSON=1 ;;
+'') ;;
+*)
+	echo "Unknown option: $1 (see --help)" >&2
+	exit "$EX_USAGE"
+	;;
+esac
+CHECKS=() SECTION=general SECTION_N=0
+if ((JSON)); then
+	json_enable
+	# Every ok / warning / failure becomes one check; ids are section-number.
+	_rec() {
+		SECTION_N=$((SECTION_N + 1))
+		CHECKS+=("{\"id\":$(json_str "$SECTION-$SECTION_N"),\"level\":\"$1\",\"detail\":$(json_str "$2")}")
+	}
+	step() {
+		SECTION=$(tr '[:upper:] ' '[:lower:]-' <<<"$*" | tr -cd 'a-z0-9-')
+		SECTION_N=0
+		printf '\n==> %s\n' "$*"
+	}
+	ok() {
+		_rec ok "$*"
+		printf '  ✔ %s\n' "$*"
+	}
+	warn() {
+		SAKO_WARNINGS=$((SAKO_WARNINGS + 1))
+		_rec warn "$*"
+		printf '  ! %s\n' "$*" >&2
+	}
+	err() {
+		_rec fail "$*"
+		printf '  ✘ %s\n' "$*" >&2
+	}
+fi
 
 FAIL=0
 bad() {
@@ -113,6 +152,18 @@ step "Backups"
 nb=$(backup_list | grep -c '' || true)
 info "$nb backup(s) in ${SAKO_BACKUP_DIR/#$HOME/\~}"
 
+if ((JSON)); then
+	busy=false
+	lock_busy && busy=true
+	inst_json=null
+	if [[ -f $SAKO_STATE_DIR/installed ]]; then
+		inst_json="{\"version\":$(json_str "$(sed -n 's/^version=//p' "$SAKO_STATE_DIR/installed")"),\"date\":$(json_str "$(sed -n 's/^date=//p' "$SAKO_STATE_DIR/installed")")}"
+	fi
+	okv=true
+	((FAIL)) && okv=false
+	json_emit "{\"contract\":$SAKO_CONTRACT,\"ok\":$okv,\"version\":$(json_str "$SAKO_VERSION"),\"installed\":$inst_json,\"busy\":$busy,\"checks\":[$(json_join "${CHECKS[@]}")]}"
+	exit "$FAIL"
+fi
 say ""
 if ((FAIL)); then err "Some checks failed."; exit 1; fi
 ok "All checks passed."

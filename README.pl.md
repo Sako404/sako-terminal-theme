@@ -90,6 +90,7 @@ instalacji), a potem uruchamiasz ponownie `./install.sh`. Szczegóły:
 * [Personalizacja](docs/customisation.md)
 * [Obsługiwane systemy i terminale](docs/supported-systems.md)
 * [Rozwiązywanie problemów](docs/troubleshooting.md)
+* [Kontrakt integracji v1 (`--json`) dla innych programów](docs/integration.md)
 
 ## Licencja
 
