@@ -44,10 +44,13 @@ Brak gita na świeżym systemie? Instalacja
 ## Prompt
 
 ```text
-https://marcinsakowski.com | Build • Automate • Solve | 18:57:44   ← linia brandingu z bieżącą godziną
- demo  …/sako-demo   main[!?]                                  ← użytkownik, katalog, gałąź git i jej status
-❯                                                                  ← wpisywanie
+https://marcinsakowski.com | Build • Automate • Solve | 18:57:44
+ demo  …/sako-demo   main[!?]
+❯
 ```
+
+Pierwsza linia to branding z bieżącą godziną, druga pokazuje użytkownika,
+katalog oraz gałąź git z jej statusem, a w trzeciej wpisujesz polecenia.
 
 - **Trzy linie**, segmenty Powerline i ikony Nerd Fonts rysowane przez
   Starship; wyglądają tak samo w każdym terminalu z czcionką Nerd Font,

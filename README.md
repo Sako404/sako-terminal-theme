@@ -44,10 +44,13 @@ No git on a brand-new machine? Install from a
 ## The prompt
 
 ```text
-https://marcinsakowski.com | Build • Automate • Solve | 18:57:44   ← branding line with the live clock
- demo  …/sako-demo   main[!?]                                  ← user, folder, git branch and status
-❯                                                                  ← input
+https://marcinsakowski.com | Build • Automate • Solve | 18:57:44
+ demo  …/sako-demo   main[!?]
+❯
 ```
+
+Line 1 is the branding line with the live clock; line 2 shows the user,
+the folder and the git branch with its status; line 3 is where you type.
 
 - **Three lines**, Powerline segments and Nerd Font icons, drawn by
   Starship; the same in every terminal that has a Nerd Font, over SSH and
