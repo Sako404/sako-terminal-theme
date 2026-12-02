@@ -18,7 +18,10 @@ The installed copy records itself in
 `$XDG_STATE_HOME/sako-terminal-theme/installed` (`version=`, `commit=`,
 `source=` the directory the theme was installed from, `date=`). A caller
 finds the scripts through `source=` and checks `contract.json` there; it
-needs neither a git checkout nor network access.
+needs neither a git checkout nor network access. After `uninstall.sh` the
+record is gone and `$XDG_STATE_HOME/sako-terminal-theme/last-source`
+(`source=`, `version=`) still names that folder, so its backups can be
+restored from there.
 
 ## Rules
 

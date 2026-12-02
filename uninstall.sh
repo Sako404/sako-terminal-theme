@@ -214,6 +214,13 @@ for i in "${!ACT[@]}"; do
 		;;
 	esac
 done
+# Keep a pointer to the folder this copy was installed from, so a frontend
+# (contract v1, docs/integration.md) can still offer its restore after the
+# uninstall. Only the source line of the record is kept, nothing else.
+if [[ -f $SAKO_STATE_DIR/installed ]]; then
+	grep -E '^(source|version)=' "$SAKO_STATE_DIR/installed" >"$SAKO_STATE_DIR/last-source.tmp" 2>/dev/null &&
+		mv -f -- "$SAKO_STATE_DIR/last-source.tmp" "$SAKO_STATE_DIR/last-source" || rm -f -- "$SAKO_STATE_DIR/last-source.tmp"
+fi
 rm -f -- "$SAKO_STATE_DIR/installed"
 
 if ((JSON)); then

@@ -442,6 +442,9 @@ t_uninstall_removes_only_managed() {
 	assert_nofile "$C/fish/conf.d/sako-theme.fish"
 	assert_nofile "$C/kitty/kitty.conf"
 	assert_file "$C/fish/conf.d/mine.fish"
+	# The install record is gone; last-source still names the folder (contract v1).
+	assert_nofile "$S/installed"
+	assert_grep "$S/last-source" "source=$ROOT"
 	assert_grep "$C/sako-terminal-theme/local.conf" "SAKO_SLOGAN=Mine"
 	command -v fish >/dev/null || _fail "fish disappeared"
 	run "$ROOT/uninstall.sh" --yes
