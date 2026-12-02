@@ -1,15 +1,29 @@
-# SAKO Terminal Theme
+<p align="center">
+  <img src="docs/images/banner.png" alt="SAKO Terminal Theme. Build • Automate • Solve. Fish + Starship prompt for Linux terminals." width="100%">
+</p>
 
-**Build • Automate • Solve**
+<p align="center">
+  <a href="https://github.com/Sako404/sako-terminal-theme/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Sako404/sako-terminal-theme?label=release&color=00A6C8"></a>
+  <a href="https://github.com/Sako404/sako-terminal-theme/actions/workflows/test.yml"><img alt="Tests" src="https://github.com/Sako404/sako-terminal-theme/actions/workflows/test.yml/badge.svg?branch=main"></a>
+  <a href="LICENSE"><img alt="Licence: AGPL-3.0-or-later" src="https://img.shields.io/badge/licence-AGPL--3.0--or--later-0D567A"></a>
+  <a href="docs/supported-systems.md"><img alt="CachyOS, Arch, Debian, Ubuntu, Fedora" src="https://img.shields.io/badge/Linux-CachyOS%20%C2%B7%20Arch%20%C2%B7%20Debian%20%C2%B7%20Ubuntu%20%C2%B7%20Fedora-0D567A"></a>
+</p>
 
-A three-line Fish + Starship prompt with the SAKO palette, plus a portable
-installer that sets it up on CachyOS, Arch, Debian, Ubuntu, Mint and Fedora.
+<p align="center">
+  A three-line <b>Fish + Starship</b> prompt in the SAKO colours, and one
+  portable installer that sets it up on CachyOS, Arch, Debian, Ubuntu, Mint
+  and Fedora.<br>
+  <b>One theme. One installer. Multiple Linux environments.</b>
+</p>
 
-**One theme. One installer. Multiple Linux environments.**
+<p align="center">
+  <a href="#quick-start"><b>Quick start</b></a> ·
+  <a href="https://github.com/Sako404/sako-terminal-theme/releases/latest">Releases</a> ·
+  <a href="docs/installation.md">Documentation</a> ·
+  <a href="README.pl.md">Polski README</a>
+</p>
 
-[Polski README](README.pl.md)
-
-![SAKO Terminal Theme in KDE Konsole](docs/screenshot.png)
+![KDE Konsole with the SAKO prompt in a git repository: the branding line with the clock, user and folder segments, the git branch with its status, and the input line](docs/images/prompt.png)
 
 ## Quick start
 
@@ -24,43 +38,64 @@ replace), asks once, backs up everything it touches, applies the theme and
 then verifies it in a fresh Fish process. Run it again at any time: it only
 changes what is out of date.
 
-No git on a brand-new machine? See [docs/installation.md](docs/installation.md#without-git).
+No git on a brand-new machine? Install from a
+[release archive with SHA256SUMS](docs/installation.md#without-git).
 
-## What you get
-
-| Layer | What | Needs a GUI? |
-|---|---|---|
-| **Core theme** | Starship prompt (3 lines, Powerline segments, Nerd Font icons), branding line with the live clock, Fish autosuggestion colour `#7f8c9a` | No — works over SSH and in a TTY |
-| **Terminal integrations** (optional) | Colour scheme + font for KDE Konsole, Kitty, Alacritty, WezTerm | Only the emulator itself |
-| **Installer** | Dependency installation, backups, restore, update, uninstall, diagnostics | No |
-
-The core theme is what draws the prompt; it looks the same in any terminal
-that has a Nerd Font. Integrations only set the emulator's background,
-16 ANSI colours and font so the prompt sits on the intended palette.
-
-The visual theme targets **Fish + Starship**. The installer runs from any
-shell (bash, zsh, fish), but it does not theme Bash or Zsh prompts.
-
-## Installer options
+## The prompt
 
 ```text
-./install.sh                 detect, show plan, ask once, install
-./install.sh --dry-run       show the plan only
-./install.sh --yes           no questions (safety checks still apply)
-./install.sh --core-only     Fish + Starship only, no emulator changes
-./install.sh --terminal konsole|kitty|alacritty|wezterm   (repeatable)
-./install.sh --font | --no-font | --no-deps | --force | --help
-./install.sh --deps=check     never install or download programs; report what is missing
+https://marcinsakowski.com | Build • Automate • Solve | 18:57:44   ← branding line with the live clock
+ demo  …/sako-demo   main[!?]                                  ← user, folder, git branch and status
+❯                                                                  ← input
 ```
 
-Without `--terminal`, the emulator is detected from the process tree (not
-from `$TERM`). If it is unknown or unsupported, only the core theme is
-installed.
+- **Three lines**, Powerline segments and Nerd Font icons, drawn by
+  Starship; the same in every terminal that has a Nerd Font, over SSH and
+  in a TTY.
+- **SAKO palette**: navy, cyan, slate and a readable autosuggestion colour,
+  every pair checked against WCAG contrast by `scripts/doctor.sh`.
+- **One file to personalise** the slogan, colours or font:
+  `~/.config/sako-terminal-theme/local.conf` ([customisation](docs/customisation.md)).
 
-## Everyday commands
+The theme targets **Fish + Starship**. The installer runs from any shell
+(bash, zsh, fish) but does not theme Bash or Zsh prompts.
+
+## Terminals
+
+![KDE Konsole, Alacritty and Kitty side by side, all with the SAKO prompt; Alacritty shows scripts/doctor.sh reporting that all checks passed](docs/images/terminals.png)
+
+| Emulator | What the integration sets |
+|---|---|
+| **KDE Konsole** | SAKO colour scheme, and the font if yours is not a Nerd Font |
+| **Kitty** | `sako-theme.conf` included from `kitty.conf` |
+| **Alacritty** (≥ 0.14) | `sako-theme.toml` imported from `alacritty.toml` |
+| **WezTerm** | `colors/SAKO.toml` |
+
+Integrations only set the emulator's background, 16 ANSI colours and font,
+so the prompt sits on the intended palette. Without `--terminal`, the
+emulator is detected from the process tree; an unknown one gets the core
+theme only. What is tested where:
+[supported systems and terminals](docs/supported-systems.md).
+
+## Supported systems
+
+| Distribution | Status |
+|---|---|
+| CachyOS, Arch Linux | tested |
+| Debian 12 and 13, Ubuntu 22.04 and 24.04 | tested (containers) |
+| Fedora (latest) | tested (container) |
+| EndeavourOS, Manjaro, Linux Mint | expected to work |
+| Others | core theme, when fish and starship are already installed |
+
+## Installer
 
 | Task | Command |
 |---|---|
+| Install (plan, one question) | `./install.sh` |
+| Show the plan only | `./install.sh --dry-run` |
+| Prompt only, no emulator changes | `./install.sh --core-only` |
+| Choose terminals | `./install.sh --terminal konsole\|kitty\|alacritty\|wezterm` (repeatable) |
+| Never install or download programs | `./install.sh --deps=check` |
 | Diagnose | `scripts/doctor.sh` |
 | Update | `./update.sh` |
 | List / restore backups | `scripts/restore.sh --list`, `scripts/restore.sh <ID>` |
@@ -68,11 +103,8 @@ installed.
 | Uninstall | `./uninstall.sh` |
 | Make Fish the login shell (optional) | `scripts/set-default-shell.sh` |
 
-## Personalisation
-
-Change the slogan, colours or font in **one file**:
-`~/.config/sako-terminal-theme/local.conf` (created on first install), then
-run `./install.sh` again. See [docs/customisation.md](docs/customisation.md).
+Other options: `--yes`, `--font`, `--no-font`, `--no-deps`, `--force`,
+`--help`.
 
 ## Safety
 
@@ -84,6 +116,17 @@ run `./install.sh` again. See [docs/customisation.md](docs/customisation.md).
   releases checked against SHA-256 sums stored in `lib/deps.sh`.
 * The login shell is never changed automatically. No telemetry, no background services.
 
+## Works with SAKO OS Theme
+
+[SAKO OS Theme](https://github.com/Sako404/sako-os-theme) and its app,
+SAKO Theme Manager, can install, restore and remove this theme for you.
+They drive this installer through **integration contract v1**: every
+script has `--json` output, a plan fingerprint that `--expect-plan`
+checks, stable exit codes and a lock
+([docs/integration.md](docs/integration.md), discovery file
+`contract.json`). The installer, its backups and its transactions stay
+this project's own.
+
 ## Documentation
 
 * [Installation, update, restore, uninstall](docs/installation.md)
@@ -92,6 +135,13 @@ run `./install.sh` again. See [docs/customisation.md](docs/customisation.md).
 * [Troubleshooting](docs/troubleshooting.md)
 * [Integration contract v1 (`--json`) for other programs](docs/integration.md)
 
-## Licence
+Bugs and ideas: [GitHub Issues](https://github.com/Sako404/sako-terminal-theme/issues).
+
+## Licence and credits
 
 [AGPL-3.0-or-later](LICENSE) © Marcin Sakowski — <https://marcinsakowski.com>
+
+Screenshots were taken with release 1.1.0 in a test virtual machine
+(test account). The banner and screenshots show the SAKO logo, licensed
+under [LicenseRef-SAKO-Brand](https://github.com/Sako404/sako-os-theme/blob/main/LICENSES/LicenseRef-SAKO-Brand.txt),
+and the SAKO circuit wallpaper of SAKO OS Theme (CC BY-SA 4.0).
