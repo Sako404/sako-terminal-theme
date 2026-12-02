@@ -31,6 +31,12 @@ jobs:
         run: bash --version | head -n1; fish --version; zsh --version; shellcheck --version | head -n2; python3 --version
       - name: Test suite
         run: tests/run.sh
+      - name: Contract v1 file and version consistency
+        run: |
+          set -euo pipefail
+          python3 -c 'import json; d = json.load(open("contract.json")); assert d["contract"] == 1 and d["name"] == "sako-terminal-theme", d'
+          v=$(cat VERSION)
+          grep -qx "v=$v" docs/installation.md || { echo "docs/installation.md does not show v=$v"; exit 1; }
 
   distro:
     name: end-to-end ${{ matrix.image }}

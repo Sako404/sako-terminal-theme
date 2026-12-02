@@ -72,7 +72,7 @@ Download a release archive and its checksum file with `curl` (or `wget`),
 check it, unpack it — only `tar` and `gzip` are needed:
 
 ```bash
-v=1.0.0
+v=1.1.0
 curl -fLO "https://github.com/Sako404/sako-terminal-theme/releases/download/v$v/sako-terminal-theme-$v.tar.gz"
 curl -fLO "https://github.com/Sako404/sako-terminal-theme/releases/download/v$v/SHA256SUMS"
 sha256sum -c SHA256SUMS
